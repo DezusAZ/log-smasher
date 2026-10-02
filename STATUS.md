@@ -87,6 +87,14 @@ which sets NO blocking CSP → one-click WiGLE upload works AND .wasm/SQLite imp
 - Three hosts now: Neocities (download-only, public homepage link), ZimaBoard :8810 (one-click,
   private/self), GitHub Pages (one-click + SQLite, public).
 
+
+## Hosting consolidated to GitHub Pages (2026-06-25)
+Neocities copy RETIRED: deleted dzaz.neocities.org/log-smasher/ (404 now) because its CSP blocks
+the WiGLE upload. Homepage "Experimental projects" link repointed to the working one-click site
+https://dezusaz.github.io/log-smasher/ (opens new tab). DO NOT `neocities-push log-smasher` again
+(would recreate the dead, upload-broken copy). Active hosts now: GitHub Pages (public, one-click +
+SQLite) and ZimaBoard :8810 (private/self). Update Pages with ./deploy-ghpages.sh.
+
 ## What's next (optional)
 - User: confirm the tile opens for you now, and (with your token) do one real WiGLE upload test
   (the authed POST couldn't be tested here; endpoint/CORS/response-parsing are in place).

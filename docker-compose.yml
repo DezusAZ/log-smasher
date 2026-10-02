@@ -29,7 +29,7 @@ x-casaos:
   title:
     custom: Log Smasher
   icon: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CjxyZWN0IHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgcng9IjEzIiBmaWxsPSIjMGYxNjIyIi8+CjxwYXRoIGQ9Ik0zNCA2IEwxNiAzNiBIMzAgTDI2IDU4IEw0OCAyNiBIMzQgWiIgZmlsbD0iIzM5ZDk4YSIvPgo8ZyBmaWxsPSJub25lIiBzdHJva2U9IiMyYmIzZmYiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBvcGFjaXR5PSIuODUiPgo8cGF0aCBkPSJNOCAyNCBxNiAtNyAxMyAtOSIvPjxwYXRoIGQ9Ik01NiA0MCBxLTYgNyAtMTMgOSIvPgo8L2c+Cjwvc3ZnPgo="
-  hostname: 100.102.144.73
+  hostname: 100.67.219.106
   index: /
   port_map: "8810"
   scheme: http

@@ -21,5 +21,5 @@ echo "synced static + nginx.conf -> $APP"
 casaos-cli app-management install -f "$SRC/docker-compose.yml" >/dev/null 2>&1 || true
 docker restart log-smasher >/dev/null 2>&1 || docker compose -f "$SRC/docker-compose.yml" up -d
 sleep 2
-code=$(curl -s -o /dev/null -w '%{http_code}' http://100.102.144.73:8810/ || echo "000")
-echo "deployed: http://100.102.144.73:8810/  (HTTP $code)"
+code=$(curl -s -o /dev/null -w '%{http_code}' http://100.67.219.106:8810/ || echo "000")
+echo "deployed: http://100.67.219.106:8810/  (HTTP $code)"
