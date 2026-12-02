@@ -1,4 +1,0 @@
-{
-  "_comment": "Read by project-hub: the View button. Declare the INTERNAL port — the hub resolves it through `tailscale serve` to the public HTTPS front door when one exists, else links it directly. Bound 0.0.0.0 — linked directly.",
-  "webui_port": 8810
-}

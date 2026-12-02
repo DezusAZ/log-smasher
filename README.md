@@ -21,75 +21,28 @@ data never touch a server — except the combined file *you* choose to upload to
 
 ## Use it
 
-- **Hosted on the ZimaBoard:** http://100.102.144.73:8810/ (CasaOS tile "Log Smasher").
-- **Run anywhere static:** it's just static files — open `static/index.html`, or serve `static/`.
+- **Live demo:** https://dezusaz.github.io/log-smasher/
+- **Run anywhere:** it's just static files. Open `static/index.html`, or serve `static/` with any web server.
 
-## Deploy to Neocities
+## Self-host
 
-It's a pure static site, so Neocities hosts it as-is.
+**Static hosting (GitHub Pages, Neocities, S3, etc.):** upload everything inside `static/` so
+`index.html` sits at the site root. `vendor/sql-wasm.wasm` is loaded *lazily*, only for
+`.sqlite`/`.kismet` imports. If your host rejects `.wasm` (e.g. Neocities free tier), skip that
+file: CSV combining and WiGLE upload still work.
 
-1. Upload everything inside **`static/`** to your Neocities site (drag the files into the
-   Neocities file manager, or upload `dist/log-smasher-neocities.zip` and unzip there).
-   Make sure `index.html` lands at the **site root**.
-2. Done — visit your site.
+**Docker:**
 
-**Note on the `.wasm` file:** `vendor/sql-wasm.wasm` powers the SQLite reader and is loaded
-*lazily* — only when you drop a `.sqlite`/`.kismet` file. The core flow (combine CSVs →
-download / upload) needs **no wasm**. If Neocities' free tier rejects `.wasm` uploads, just
-skip that one file: CSV combining and WiGLE upload still work; only SQLite import is disabled.
-
-## Connect to Neocities (push from project chats)
-
-The site is pushed to Neocities with the REST API over `curl` — `./push-neocities.sh`.
-
-**One-time setup — get your Neocities API key:**
-- **From the dashboard:** log in at neocities.org → your site → **Settings** (Manage Site
-  Settings) → **API Key** section → "I understand, show my API key" → copy it.
-- **Or fetch it via curl** (returns `{"api_key":"..."}`):
-  ```
-  curl "https://neocities.org/api/key" -u "YOURUSER:YOURPASSWORD"
-  ```
-
-Put the key in the gitignored, `chmod 600` token file:
 ```
-/DATA/projects/log-smasher/.neocities_token
+docker build -t log-smasher .
+docker run -d -p 8080:8810 log-smasher   # then open http://localhost:8080
 ```
-
-**Then push anytime:**
-```
-./push-neocities.sh            # upload everything in static/ (skips .wasm on free plan)
-./push-neocities.sh --info     # show site name, URL, size, hits
-./push-neocities.sh --list     # list files currently on the site
-./push-neocities.sh --prune    # upload, then delete remote files no longer in static/
-ALLOW_WASM=1 ./push-neocities.sh   # also push .wasm (Neocities SUPPORTER plan only)
-```
-
-**`.wasm` caveat:** free Neocities doesn't allow `.wasm`, so `vendor/sql-wasm.wasm` is skipped.
-The site still combines CSVs and uploads to WiGLE; only the SQLite/Kismet `.db` import is
-disabled there. It works fully on the self-hosted ZimaBoard copy (and on a supporter plan).
 
 ## Getting your WiGLE API token
 
 [wigle.net/account](https://wigle.net/account) → **Show my token** → copy the
 **"Encoded for use"** value (a base64 string). Paste it into the upload panel. It's sent only
-to `api.wigle.net` with HTTPS Basic auth (WiGLE's API allows this cross-origin — verified).
-
-## How it's hosted here (and how to redeploy)
-
-`nginx:alpine` (a **public** image) serving content from **`/DATA/AppData/log-smasher/`** on
-port **8810**, managed by CasaOS. The project **source** lives in `/DATA/projects/log-smasher/`
-and is **never** bind-mounted into the container — because `casaos-cli ... uninstall` deletes an
-app's bind-mount source tree (it wiped this project once; now isolated).
-
-To push edits or recover the tile, just run:
-
-```
-./deploy.sh        # syncs static/ + nginx.conf -> /DATA/AppData/log-smasher, then installs the CasaOS app
-```
-
-The tile's launch fields (top-level `x-casaos:` in `docker-compose.yml`) use
-`hostname: 100.102.144.73` (the Tailscale IP your browser reaches) — that's what makes the
-card actually open. See `/DATA/.claude/CLAUDE.md` → "Dashboard Tiles" for the full recipe.
+to `api.wigle.net` with HTTPS Basic auth (WiGLE's API allows this cross-origin).
 
 ## Tests
 
@@ -104,10 +57,9 @@ node test/sqlite.js   # SQLite (WiGLE-app schema) import via sql.js (7 asserts)
 static/                 ← the entire app (this is what you put on Neocities)
   index.html app.js style.css favicon.svg
   vendor/  sql-wasm.js sql-wasm.wasm fflate.min.js   (vendored, offline)
-nginx.conf              ← serves static/ on :8810 with correct wasm mime
-Dockerfile              ← optional self-contained image (not used by the CasaOS tile)
-docker-compose.yml      ← public nginx + CasaOS tile (mounts /DATA/AppData/log-smasher)
-deploy.sh               ← sync to AppData + (re)install the tile — run this to deploy/recover
+nginx.conf              ← serves static/ with correct wasm mime
+Dockerfile              ← optional self-contained image
+docker-compose.yml      ← my homelab deployment (nginx:alpine + mounted content)
 dist/log-smasher-neocities.zip   ← ready-to-upload bundle
 test/                   ← Node test harness + fixtures
 ```
