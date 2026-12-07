@@ -3,34 +3,41 @@ const fs=require('fs'),vm=require('vm'),path=require('path');
 const store=new Map();
 const localStorage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
 const els={};
-function fakeEl(){return{value:'',checked:false,innerHTML:'',addEventListener(){}}}
+function fakeEl(){return{value:'',checked:false,innerHTML:'',addEventListener(){},
+  querySelector(){return{addEventListener(){}}},querySelectorAll(){return[]}}}
 const document={addEventListener(){},getElementById:id=>els[id]||(els[id]=fakeEl())};
-['apiToken','rememberToken','tokenStatus','forgetBtn','uploadBtn','uploadStatus'].forEach(id=>els[id]=fakeEl());
+['wigleToken','wigleRemember','wigleStatus','wdgKey','wdgRemember','wdgStatus'].forEach(id=>els[id]=fakeEl());
 const sandbox={document,localStorage,window:{},TextDecoder,console};
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../static/app.js'),'utf8'),sandbox);
-const {saveToken,forgetToken,renderTokenStatus}=sandbox;
+const {persistKey,renderKeyStatus}=sandbox;
 const A=(c,m)=>{if(!c){console.error('❌',m);process.exitCode=1}else console.log('✅',m)};
 
-// 1. one-time use: nothing saved -> status says not saved
-renderTokenStatus();
-A(localStorage.getItem('ls_wigle_token')===null,'one-time: token NOT in localStorage by default');
-A(/Not saved/.test(els.tokenStatus.innerHTML),'one-time: status shows "Not saved"');
+// ---- WiGLE token: one-time use (Remember unchecked) ----
+renderKeyStatus('ls_wigle_token','wigleToken','wigleRemember','wigleStatus');
+A(localStorage.getItem('ls_wigle_token')===null,'wigle one-time: not in localStorage by default');
+A(/Not saved/.test(els.wigleStatus.innerHTML),'wigle one-time: status shows "Not saved"');
 
-// 2. remember: save persists to localStorage (their browser) and status reflects it
-saveToken('QUlEOnRva2Vu');
-A(localStorage.getItem('ls_wigle_token')==='QUlEOnRva2Vu','remember: token persisted to localStorage');
-A(/Saved in this browser only/.test(els.tokenStatus.innerHTML),'remember: status shows saved-in-browser');
+// ---- WiGLE token: Remember ticked -> persists to THEIR browser ----
+els.wigleToken.value='QUlEOnRva2Vu';els.wigleRemember.checked=true;
+persistKey('ls_wigle_token','wigleToken','wigleRemember','wigleStatus');
+A(localStorage.getItem('ls_wigle_token')==='QUlEOnRva2Vu','wigle remember: persisted to localStorage');
+A(/Saved in this browser only/.test(els.wigleStatus.innerHTML),'wigle remember: status shows saved-in-browser');
 
-// 3. simulate "come back a week later": fresh load reads the saved token
-els.apiToken.value='';els.rememberToken.checked=false;
-let saved=localStorage.getItem('ls_wigle_token');
-if(saved){els.apiToken.value=saved;els.rememberToken.checked=true;}
-A(els.apiToken.value==='QUlEOnRva2Vu','return visit: token pre-filled from their browser');
-A(els.rememberToken.checked===true,'return visit: remember stays ticked');
+// ---- Forget: Remember unticked -> wiped ----
+els.wigleRemember.checked=false;
+persistKey('ls_wigle_token','wigleToken','wigleRemember','wigleStatus');
+A(localStorage.getItem('ls_wigle_token')===null,'wigle forget: removed from localStorage');
+A(/Not saved/.test(els.wigleStatus.innerHTML),'wigle forget: status back to "Not saved"');
 
-// 4. forget: wiped from localStorage and field cleared
-forgetToken();
-A(localStorage.getItem('ls_wigle_token')===null,'forget: removed from localStorage');
-A(els.apiToken.value===''&&els.rememberToken.checked===false,'forget: field + checkbox cleared');
-A(/Not saved/.test(els.tokenStatus.innerHTML),'forget: status back to "Not saved"');
+// ---- WDGWars key: independent storage key, same mechanics ----
+els.wdgKey.value='0123456789abcdef';els.wdgRemember.checked=true;
+persistKey('ls_wdg_key','wdgKey','wdgRemember','wdgStatus');
+A(localStorage.getItem('ls_wdg_key')==='0123456789abcdef','wdg remember: persisted under its own key');
+A(localStorage.getItem('ls_wigle_token')===null,'wdg remember: did NOT touch the WiGLE key');
+A(/Saved in this browser only/.test(els.wdgStatus.innerHTML),'wdg remember: status shows saved-in-browser');
+
+// ---- empty value never persists even if Remember is ticked ----
+els.wdgKey.value='';els.wdgRemember.checked=true;
+persistKey('ls_wdg_key','wdgKey','wdgRemember','wdgStatus');
+A(localStorage.getItem('ls_wdg_key')===null,'empty key with Remember ticked is not saved');

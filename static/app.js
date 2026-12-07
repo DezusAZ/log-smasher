@@ -307,10 +307,10 @@ async function handleFiles(fileList) {
   const arr = [...fileList].filter(f => f.size >= 0);
   // process sequentially-ish but allow csv parsing concurrency; keep it simple & ordered
   for (const f of arr) await ingestFile(f);
-  recompute();
+  onInputsChanged();
 }
 
-// ---------------------------------------------------------------- recompute + render
+// ---------------------------------------------------------------- combine step
 function currentOpts() {
   return {
     dedupExact: el('optDedup').checked,
@@ -319,13 +319,65 @@ function currentOpts() {
   };
 }
 
-let _output = '';
-function recompute() {
+let _output = '';        // the combined CSV text (empty until Combine is run)
+let _combined = false;   // has the user combined the current set of inputs?
+let _lastStats = null;   // {rows, networks, read, filesOk, filesTotal}
+
+// Called whenever the input set changes (files added, options toggled). We do NOT
+// auto-combine — the user clicks Combine explicitly and gets clear feedback.
+function onInputsChanged() {
+  _combined = false; _output = '';
+  const n = state.files.filter(f => f.status === 'ok').length;
+  const cb = el('combineBtn');
+  cb.disabled = n === 0;
+  cb.textContent = n === 0 ? '💥 Combine logs'
+    : `💥 Combine ${n} log${n === 1 ? '' : 's'} into one`;
+  el('combineResult').hidden = true;
+  el('stats').innerHTML = '';
+  el('downloadBtn').disabled = true;
+  syncUploadBtn();
+  renderFiles();
+}
+
+// The explicit "Combine" action: merge, build output, and show a loud confirmation.
+function combine() {
+  if (!state.records.length) return;
   const recs = transformRecords(state.records, currentOpts());
-  _output = state.records.length ? buildOutput(recs) : '';
+  _output = buildOutput(recs);
+  _combined = true;
+
+  const macs = new Set();
+  for (const r of recs) if (r.MAC) macs.add(r.MAC.toUpperCase());
+  _lastStats = {
+    rows: recs.length,
+    networks: macs.size,
+    read: state.records.length,
+    filesOk: state.files.filter(f => f.status === 'ok').length,
+    filesTotal: state.files.length,
+  };
+
   renderStats(recs);
-  el('downloadBtn').disabled = !recs.length;
-  el('uploadBtn').disabled = !recs.length;
+  const r = _lastStats;
+  const box = el('combineResult');
+  box.className = 'result good';
+  box.innerHTML =
+    `<span class="ricon">✅</span><div>` +
+    `<span class="rbig">Smashed ${r.filesOk} log${r.filesOk === 1 ? '' : 's'} into one file.</span><br>` +
+    `<b>${r.rows.toLocaleString()}</b> rows · <b>${r.networks.toLocaleString()}</b> unique networks · ` +
+    `${r.read.toLocaleString()} rows read before merge.<br>` +
+    `<small>Ready as <code>WigleWifi-1.6</code>. Download it below, or upload to WiGLE / WDGWars.</small>` +
+    `</div>`;
+  box.hidden = false;
+
+  el('downloadBtn').disabled = false;
+  syncUploadBtn();
+  // nudge the user toward the next step
+  el('step3').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// re-combine live if options change after an initial combine (keeps output in sync)
+function onOptionsChanged() {
+  if (_combined && state.records.length) combine();
 }
 
 function renderStats(recs) {
@@ -379,86 +431,176 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-// ---------------------------------------------------------------- WiGLE upload
-async function uploadToWigle() {
-  const token = el('apiToken').value.trim();
-  const status = el('uploadStatus');
-  if (!token) { status.innerHTML = '<span class="err">Enter your WiGLE "Encoded for use" API token first.</span>'; return; }
-  if (el('rememberToken').checked) saveToken(token);
-  else forgetToken();
+// ---------------------------------------------------------------- upload (WiGLE + WDGWars)
+// Each key lives ONLY in the user's own browser; it goes straight from the browser to the
+// platform (WiGLE direct; WDGWars via a same-origin proxy on the self-hosted copy). Nothing
+// passes through this static site. Results render as per-platform cards so the user always
+// sees exactly what happened.
 
-  const fd = new FormData();
-  fd.append('file', new Blob([_output], { type: 'text/csv' }), outputName());
-  fd.append('donate', el('donate').checked ? 'on' : 'off');
+function outputBlob() { return new Blob([_output], { type: 'text/csv' }); }
 
-  status.innerHTML = '<span class="muted">⏳ Uploading to WiGLE…</span>';
+function syncUploadBtn() {
+  const wig = el('tgtWigle').checked, wdg = el('tgtWdg').checked;
+  const btn = el('uploadBtn');
+  if (!_combined) { btn.disabled = true; btn.textContent = '📡 Combine first, then upload'; return; }
+  if (!wig && !wdg) { btn.disabled = true; btn.textContent = '📡 Pick a platform above'; return; }
+  btn.disabled = false;
+  btn.textContent = wig && wdg ? '📡 Upload to both'
+    : wig ? '📡 Upload to WiGLE' : '📡 Upload to WDGWars';
+}
+
+// --- render per-platform result cards -----------------------------------------
+// results: { wigle?: card, wdg?: card }  where card = {state,title,msg?,detail?,link?,linkText?,fallback?}
+function renderUpload(results) {
+  const order = ['wigle', 'wdg'];
+  el('uploadStatus').innerHTML = order.filter(k => results[k]).map(k => {
+    const c = results[k];
+    if (c.state === 'pending')
+      return `<div class="rescard pending"><b class="rhead">${esc(c.title)}</b>⏳ Uploading…</div>`;
+    const cls = c.state === 'ok' ? 'ok' : c.state === 'warn' ? 'warn' : 'bad';
+    const icon = c.state === 'ok' ? '✅' : c.state === 'warn' ? 'ℹ️' : '❌';
+    let body = `<div class="rescard ${cls}"><b class="rhead">${icon} ${esc(c.title)}</b>${c.msg ? esc(c.msg) : ''}`;
+    if (c.detail) body += `<div class="small" style="margin-top:.3em">${c.detail}</div>`;
+    if (c.fallback) body += `<div class="fallback-actions"><button type="button" class="btn dlFallback">⬇ Download combined CSV</button>` +
+      (c.link ? `<a class="btn ghost" href="${c.link}" target="_blank" rel="noopener">${esc(c.linkText || 'Open site ↗')}</a>` : '') + `</div>`;
+    else if (c.link) body += `<div class="small" style="margin-top:.4em"><a href="${c.link}" target="_blank" rel="noopener">${esc(c.linkText || 'View on the platform ↗')}</a></div>`;
+    return body + `</div>`;
+  }).join('');
+  // wire any download-fallback buttons
+  el('uploadStatus').querySelectorAll('.dlFallback').forEach(b => b.addEventListener('click', download));
+}
+
+async function doUpload() {
+  if (!_output) return;
+  const wig = el('tgtWigle').checked, wdg = el('tgtWdg').checked;
+  if (!wig && !wdg) return;
+
+  // validate keys up front so we don't start one upload then block on a missing key
+  if (wig && !el('wigleToken').value.trim()) { renderUpload({ wigle: { state:'bad', title:'WiGLE', msg:'Enter your WiGLE "Encoded for use" token first.' } }); return; }
+  if (wdg && !el('wdgKey').value.trim())     { renderUpload({ wdg:   { state:'bad', title:'WDGWars', msg:'Enter your WDGWars API key first.' } }); return; }
+
+  const results = {};
+  if (wig) results.wigle = { state:'pending', title:'WiGLE' };
+  if (wdg) results.wdg   = { state:'pending', title:'WDGWars' };
+  renderUpload(results);
   el('uploadBtn').disabled = true;
+  el('uploadStatus').scrollIntoView({ behavior:'smooth', block:'nearest' });
+
+  const jobs = [];
+  if (wig) jobs.push(uploadWigle().then(c => { results.wigle = c; renderUpload(results); }));
+  if (wdg) jobs.push(uploadWdg().then(c => { results.wdg = c; renderUpload(results); }));
+  await Promise.all(jobs);
+  syncUploadBtn();
+}
+
+// --- WiGLE: direct browser → api.wigle.net (its CORS allows this cross-origin) ---
+async function uploadWigle() {
+  const token = el('wigleToken').value.trim();
+  persistKey(WIGLE_KEY, 'wigleToken', 'wigleRemember', 'wigleStatus');
+  const fd = new FormData();
+  fd.append('file', outputBlob(), outputName());
+  fd.append('donate', el('wigleDonate').checked ? 'on' : 'off');
   try {
     const res = await fetch('https://api.wigle.net/api/v2/file/upload', {
-      method: 'POST',
-      headers: { 'Authorization': 'Basic ' + token, 'Accept': 'application/json' },
-      body: fd,
+      method:'POST', headers:{ 'Authorization':'Basic ' + token, 'Accept':'application/json' }, body:fd,
     });
     const text = await res.text();
     let data = null; try { data = JSON.parse(text); } catch (_) {}
-    if (res.status === 401) { status.innerHTML = '<span class="err">401 Unauthorized — check your API token.</span>'; }
-    else if (res.ok && data && data.success !== false) {
-      const tid = data.results && data.results[0] && (data.results[0].transid || data.results[0].filename) || data.transids || '';
-      status.innerHTML = `<span class="ok">✅ Uploaded! ${tid ? 'transid: ' + esc(String(tid)) : 'WiGLE accepted the file.'} It will appear after WiGLE processes it.</span>`;
-    } else {
-      status.innerHTML = `<span class="err">Upload failed (${res.status}): ${esc((data && (data.message||data.error)) || text.slice(0,200))}</span>`;
+    if (res.status === 401) return { state:'bad', title:'WiGLE', msg:'401 Unauthorized — check your WiGLE token.' };
+    if (res.ok && data && data.success !== false) {
+      const tid = (data.results && data.results[0] && (data.results[0].transid || data.results[0].filename)) || data.transids || '';
+      return { state:'ok', title:'WiGLE', msg:'Uploaded successfully — WiGLE accepted the file.',
+        detail: tid ? `Transaction: <code>${esc(String(tid))}</code> · it appears on your account after WiGLE processes it.` : 'It appears on your account after WiGLE processes it.',
+        link:'https://wigle.net/uploads', linkText:'View your WiGLE uploads ↗' };
     }
+    return { state:'bad', title:'WiGLE', msg:`Upload failed (HTTP ${res.status}): ${((data && (data.message||data.error)) || text.slice(0,180))}` };
   } catch (e) {
-    // "Failed to fetch" here almost always means the HOSTING page blocks outbound
-    // requests via a Content-Security-Policy (Neocities sets connect-src 'self'),
-    // so the browser refuses the call to WiGLE before it leaves. Combining still
-    // worked — guide the user to the reliable download → wigle.net/upload path.
-    status.innerHTML =
-      `<div class="err"><b>This site can't upload directly to WiGLE.</b> Your web host blocks ` +
-      `outbound API calls (a security policy called CSP — common on Neocities and other static hosts). ` +
-      `Your combined file is ready, though:</div>` +
-      `<div class="fallback-actions">` +
-        `<button type="button" id="dlFallback" class="btn">⬇ Download combined CSV</button>` +
-        `<a class="btn ghost" href="https://wigle.net/upload" target="_blank" rel="noopener">Open wigle.net/upload ↗</a>` +
-      `</div>` +
-      `<div class="muted small">Then drag the downloaded file onto WiGLE's upload page. ` +
-      `(One-click upload works on a self-hosted copy that doesn't set CSP.)</div>`;
-    const b = document.getElementById('dlFallback'); if (b) b.addEventListener('click', download);
-  } finally {
-    el('uploadBtn').disabled = !_output;
+    // Thrown before the request leaves = the host blocks outbound calls via CSP
+    // (e.g. Neocities connect-src 'self'). Give the reliable download→upload path.
+    return { state:'warn', title:'WiGLE', fallback:true, link:'https://wigle.net/upload', linkText:'Open wigle.net/upload ↗',
+      msg:"This host blocks the direct upload (a Content-Security-Policy). Your file is ready — download it and drop it on WiGLE's upload page." };
   }
+}
+
+// --- WDGWars: browser → same-origin proxy → wdgwars.pl (WDGWars sends no CORS, so a
+//     browser can't call it directly). The proxy only exists on the self-hosted copy;
+//     on static hosts (GitHub Pages) the path 404s and we fall back to download+manual. ---
+async function uploadWdg() {
+  const key = el('wdgKey').value.trim();
+  persistKey(WDG_KEY, 'wdgKey', 'wdgRemember', 'wdgStatus');
+  const fd = new FormData();
+  fd.append('file', outputBlob(), outputName());
+  const fallback = {
+    state:'warn', title:'WDGWars', fallback:true,
+    link:'https://www.wdgwars.pl/profile', linkText:'Open wdgwars.pl/profile ↗',
+    msg:"WDGWars doesn't allow browser uploads (no CORS), so one-click isn't available on this host. Download the file and upload it on your WDGWars profile — same result. (One-click works on the self-hosted copy, which proxies WDGWars.)" };
+  let res;
+  try {
+    res = await fetch('wdg-proxy/upload-csv', { method:'POST', headers:{ 'X-API-Key': key }, body:fd });
+  } catch (e) {
+    return fallback;
+  }
+  if (res.status === 404) return fallback;            // no proxy here (static host)
+  const text = await res.text();
+  let data = null; try { data = JSON.parse(text); } catch (_) {}
+  if (!data) return fallback;                          // got HTML (e.g. a 404 page) → no real proxy
+  if (res.status === 401) return { state:'bad', title:'WDGWars', msg:'401 — check your WDGWars API key.' };
+  if (res.ok && data.ok !== false) {
+    const nets = data.count || data.networks || data.added;
+    return { state:'ok', title:'WDGWars', msg: data.message || 'Uploaded successfully — WDGWars accepted the file.',
+      detail: nets != null ? `${Number(nets).toLocaleString()} networks submitted.` : '',
+      link:'https://www.wdgwars.pl/profile', linkText:'View your WDGWars profile ↗' };
+  }
+  return { state:'bad', title:'WDGWars', msg:`Upload failed (HTTP ${res.status}): ${esc(String(data.error || data.message || text.slice(0,180)))}` };
 }
 
 // ---------------------------------------------------------------- reset
 function resetAll() {
-  state.files = []; state.records = []; state.preHeader = null; _output = '';
+  state.files = []; state.records = []; state.preHeader = null;
+  _output = ''; _combined = false; _lastStats = null;
   el('fileInput').value = ''; el('folderInput').value = '';
   renderFiles(); renderStats([]);
-  el('downloadBtn').disabled = true; el('uploadBtn').disabled = true;
+  el('combineResult').hidden = true;
+  el('combineBtn').disabled = true; el('combineBtn').textContent = '💥 Combine logs';
+  el('downloadBtn').disabled = true;
   el('uploadStatus').innerHTML = '';
+  syncUploadBtn();
 }
 
-// ---------------------------------------------------------------- token persistence (this browser only)
-// The token lives ONLY in the user's own browser localStorage — never transmitted to this
-// site (there is no server). saveToken/forgetToken are the single source of truth.
-const TOKEN_KEY = 'ls_wigle_token';
-function saveToken(token) { try { localStorage.setItem(TOKEN_KEY, token); } catch (_) {} renderTokenStatus(); }
-function forgetToken() {
-  try { localStorage.removeItem(TOKEN_KEY); } catch (_) {}
-  el('apiToken').value = '';
-  el('rememberToken').checked = false;
-  renderTokenStatus();
+// ---------------------------------------------------------------- key persistence (this browser only)
+// Keys live ONLY in the user's own browser localStorage — never transmitted to this site
+// (there is no server). One tiny helper covers both platforms.
+const WIGLE_KEY = 'ls_wigle_token';
+const WDG_KEY   = 'ls_wdg_key';
+function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+function lsDel(k) { try { localStorage.removeItem(k); } catch (_) {} }
+
+// Save or clear a key based on its "Remember" checkbox, then refresh its status line.
+function persistKey(storeKey, inputId, rememberId, statusId) {
+  const v = el(inputId).value.trim();
+  if (el(rememberId).checked && v) lsSet(storeKey, v); else lsDel(storeKey);
+  renderKeyStatus(storeKey, inputId, rememberId, statusId);
 }
-function renderTokenStatus() {
-  const box = el('tokenStatus');
-  const saved = (() => { try { return localStorage.getItem(TOKEN_KEY); } catch (_) { return null; } })();
-  if (saved) {
-    box.innerHTML = `🔒 <span class="ok">Saved in this browser only</span> — pre-filled for next time, readable by no one but you. ` +
-      `<button type="button" id="forgetBtn" class="link">Forget token</button>`;
-    el('forgetBtn').addEventListener('click', forgetToken);
+function renderKeyStatus(storeKey, inputId, rememberId, statusId) {
+  const box = el(statusId);
+  if (lsGet(storeKey)) {
+    box.innerHTML = `🔒 <span class="ok">Saved in this browser only</span> — pre-filled next time, readable by no one but you. ` +
+      `<button type="button" class="link forget">Forget</button>`;
+    box.querySelector('.forget').addEventListener('click', () => {
+      lsDel(storeKey); el(inputId).value = ''; el(rememberId).checked = false;
+      renderKeyStatus(storeKey, inputId, rememberId, statusId);
+    });
   } else {
-    box.innerHTML = '<span class="muted">Not saved — entered for one-time use (gone when you close this tab).</span>';
+    box.innerHTML = '<span class="muted">Not saved — one-time use, gone when you close this tab.</span>';
   }
+}
+function wireKey(storeKey, inputId, rememberId, statusId) {
+  const saved = lsGet(storeKey);
+  if (saved) { el(inputId).value = saved; el(rememberId).checked = true; }
+  el(rememberId).addEventListener('change', () => persistKey(storeKey, inputId, rememberId, statusId));
+  el(inputId).addEventListener('input', () => { if (el(rememberId).checked) persistKey(storeKey, inputId, rememberId, statusId); });
+  renderKeyStatus(storeKey, inputId, rememberId, statusId);
 }
 
 // ---------------------------------------------------------------- helpers + wiring
@@ -475,31 +617,25 @@ function wire() {
   });
   el('fileInput').addEventListener('change', e => handleFiles(e.target.files));
   el('folderInput').addEventListener('change', e => handleFiles(e.target.files));
+  el('combineBtn').addEventListener('click', combine);
   el('downloadBtn').addEventListener('click', download);
-  el('uploadBtn').addEventListener('click', uploadToWigle);
+  el('uploadBtn').addEventListener('click', doUpload);
   el('resetBtn').addEventListener('click', resetAll);
-  ['optDedup','optOnePerNet','optSort'].forEach(id => el(id).addEventListener('change', recompute));
+  ['optDedup','optOnePerNet','optSort'].forEach(id => el(id).addEventListener('change', onOptionsChanged));
 
-  // restore a token the user previously saved on THIS browser
-  let saved = null; try { saved = localStorage.getItem(TOKEN_KEY); } catch (_) {}
-  if (saved) { el('apiToken').value = saved; el('rememberToken').checked = true; }
+  // platform target toggles reveal the matching key panel + relabel the upload button
+  const togglePanels = () => {
+    el('panelWigle').hidden = !el('tgtWigle').checked;
+    el('panelWdg').hidden = !el('tgtWdg').checked;
+    syncUploadBtn();
+  };
+  el('tgtWigle').addEventListener('change', togglePanels);
+  el('tgtWdg').addEventListener('change', togglePanels);
 
-  // toggling "Remember" saves/forgets immediately (no need to upload first)
-  el('rememberToken').addEventListener('change', e => {
-    if (e.target.checked) { const t = el('apiToken').value.trim(); if (t) saveToken(t); else renderTokenStatus(); }
-    else forgetToken();
-  });
-  // keep an already-saved token in sync while editing it
-  el('apiToken').addEventListener('input', () => {
-    if (el('rememberToken').checked) {
-      const t = el('apiToken').value.trim();
-      if (t) saveToken(t); else { try { localStorage.removeItem(TOKEN_KEY); } catch (_) {} renderTokenStatus(); }
-    }
-  });
-  renderTokenStatus();
-  // The CSP heads-up only matters on hosts that block outbound API calls (e.g. Neocities).
-  // Everywhere upload actually works (GitHub Pages, self-hosted), keep it hidden.
-  const hu = el('headsUp');
-  if (hu && /(^|\.)neocities\.org$/i.test(location.hostname)) hu.hidden = false;
+  // restore any keys saved on THIS browser + keep them in sync
+  wireKey(WIGLE_KEY, 'wigleToken', 'wigleRemember', 'wigleStatus');
+  wireKey(WDG_KEY, 'wdgKey', 'wdgRemember', 'wdgStatus');
+
+  syncUploadBtn();
 }
 document.addEventListener('DOMContentLoaded', wire);
