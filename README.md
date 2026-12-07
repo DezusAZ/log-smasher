@@ -1,7 +1,9 @@
 # 💥 Log Smasher
 
 Combine a pile of wardriving logs into **one** [WiGLE](https://wigle.net)-uploadable CSV —
-then download it, or upload it straight to WiGLE with your API token.
+then download it, or upload it straight to **WiGLE** and/or **[WDGWars](https://www.wdgwars.pl)**
+with your API keys. Three steps: add logs → **Combine** (with a clear result) → download/upload
+(pick either platform or both; each upload reports success/failure).
 
 **100% client-side.** All parsing/merging happens in your browser. Your logs and location
 data never touch a server — except the combined file *you* choose to upload to WiGLE
@@ -43,6 +45,16 @@ docker run -d -p 8080:8810 log-smasher   # then open http://localhost:8080
 [wigle.net/account](https://wigle.net/account) → **Show my token** → copy the
 **"Encoded for use"** value (a base64 string). Paste it into the upload panel. It's sent only
 to `api.wigle.net` with HTTPS Basic auth (WiGLE's API allows this cross-origin).
+
+## WDGWars upload (and why it needs the self-hosted copy)
+
+[wdgwars.pl/profile](https://www.wdgwars.pl/profile) → copy your 64-character API key.
+WDGWars' API (`/api/upload-csv`, header `X-API-Key`) sends **no CORS headers**, so a browser
+cannot POST to it directly from any origin. The included `nginx.conf` therefore adds a
+**same-origin reverse proxy** at `/wdg-proxy/upload-csv` — so one-click WDGWars upload works on
+the self-hosted (nginx/Docker) copy, where the key transits only your own server. On plain
+static hosts (e.g. GitHub Pages) that path doesn't exist, so the app falls back to
+**Download + open wdgwars.pl** instead. WiGLE one-click works everywhere.
 
 ## Tests
 
